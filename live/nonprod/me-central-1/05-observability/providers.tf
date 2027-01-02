@@ -23,7 +23,7 @@ provider "aws" {
 
 # Helm connects to the cluster with a short-lived token from `aws eks get-token`,
 # so whoever runs this stack needs a platform-admin access entry and network access
-# to the private API endpoint (VPN or Jenkins inside the VPC).
+# to the private API endpoint (the Jenkins agent from 02a-access, or a VPN).
 provider "helm" {
   kubernetes = {
     host                   = local.eks.cluster_endpoint

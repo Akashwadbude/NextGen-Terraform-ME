@@ -11,6 +11,7 @@ pipeline {
     buildDiscarder(logRotator(numToKeepStr: '30'))
   }
 
+  // 02a-access is left out on purpose: it owns the agent this pipeline runs on.
   parameters {
     choice(name: 'STACK', choices: [
       'live/global/me-central-1/ecr',
@@ -46,7 +47,7 @@ pipeline {
     }
 
     // 05-observability zips the incident-assistant Lambda: build it before plan.
-    // Needs python3 and pip on the agent.
+    // Needs python3.13 and pip on the agent.
     stage('Build Lambda') {
       when { expression { params.STACK.endsWith('05-observability') } }
       steps { sh 'modules/incident-assistant/lambda/build.sh' }
@@ -62,7 +63,7 @@ pipeline {
       steps {
         dir(params.STACK) {
           sh 'terraform validate'
-          sh 'tflint --init && tflint --config=$WORKSPACE/.tflint.hcl'
+          sh 'tflint --init --config=$WORKSPACE/.tflint.hcl && tflint --config=$WORKSPACE/.tflint.hcl'
         }
       }
     }
@@ -70,7 +71,11 @@ pipeline {
     stage('Plan') {
       steps {
         dir(params.STACK) {
-          sh 'terraform plan -out=tfplan -no-color | tee plan.txt'
+          // pipefail: without it the stage passes when the plan fails, because tee succeeds
+          sh '''#!/bin/bash
+            set -euo pipefail
+            terraform plan -out=tfplan -no-color | tee plan.txt
+          '''
           archiveArtifacts artifacts: 'plan.txt'
         }
       }

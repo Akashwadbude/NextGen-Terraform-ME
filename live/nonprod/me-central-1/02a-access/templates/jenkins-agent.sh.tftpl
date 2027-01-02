@@ -1,0 +1,71 @@
+#!/bin/bash
+# First-boot setup of the Jenkins agent (Amazon Linux 2023). Log: /var/log/cloud-init-output.log
+# This file is a Terraform template (see ../main.tf).
+set -euo pipefail
+
+# ---- packages: Java runs the agent, Python 3.13 builds the Lambda (the
+# system pip 21 never finishes resolving its packages), make runs the Makefile
+dnf install -y java-21-amazon-corretto-headless git make unzip tar python3.13 python3.13-pip awscli-2
+
+# ---- pinned tools, each checked against its published checksum
+work=$(mktemp -d)
+cd "$work"
+get() { curl -fsSL --retry 5 --retry-delay 5 -O "$1"; }
+
+tf=terraform_${tools.terraform}_linux_amd64.zip
+get "https://releases.hashicorp.com/terraform/${tools.terraform}/$tf"
+get "https://releases.hashicorp.com/terraform/${tools.terraform}/terraform_${tools.terraform}_SHA256SUMS"
+grep " $tf\$" "terraform_${tools.terraform}_SHA256SUMS" | sha256sum -c -
+unzip -qo "$tf" terraform -d /usr/local/bin
+
+get "https://github.com/terraform-linters/tflint/releases/download/v${tools.tflint}/tflint_linux_amd64.zip"
+get "https://github.com/terraform-linters/tflint/releases/download/v${tools.tflint}/checksums.txt"
+grep " tflint_linux_amd64.zip\$" checksums.txt | sha256sum -c -
+unzip -qo tflint_linux_amd64.zip tflint -d /usr/local/bin
+
+get "https://dl.k8s.io/release/v${tools.kubectl}/bin/linux/amd64/kubectl"
+get "https://dl.k8s.io/release/v${tools.kubectl}/bin/linux/amd64/kubectl.sha256"
+echo "$(cat kubectl.sha256)  kubectl" | sha256sum -c -
+install -m 0755 kubectl /usr/local/bin/kubectl
+
+cd /
+rm -rf "$work"
+
+# ---- the agent runs as an ordinary user, not root
+id jenkins &>/dev/null || useradd --system --create-home --home-dir /var/lib/jenkins --shell /bin/bash jenkins
+
+# Fetches the node's secret and agent.jar on every start, so a new secret or a Jenkins
+# upgrade only needs: systemctl restart jenkins-agent
+cat > /usr/local/bin/jenkins-agent <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd /var/lib/jenkins
+aws secretsmanager get-secret-value --region ${region} --secret-id ${secret_id} \
+  --query SecretString --output text > agent-secret
+curl -fsSL --retry 5 -o agent.jar "${jenkins_url}/jnlpJars/agent.jar"
+exec java -jar agent.jar -url "${jenkins_url}/" -name "${agent_name}" \
+  -secret @agent-secret -webSocket -workDir /var/lib/jenkins
+SCRIPT
+chmod 0755 /usr/local/bin/jenkins-agent
+
+cat > /etc/systemd/system/jenkins-agent.service <<'UNIT'
+[Unit]
+Description=Jenkins agent ${agent_name}
+Wants=network-online.target
+After=network-online.target
+# Keep trying: the secret is stored after the first boot.
+StartLimitIntervalSec=0
+
+[Service]
+User=jenkins
+ExecStart=/usr/local/bin/jenkins-agent
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now jenkins-agent

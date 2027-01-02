@@ -29,10 +29,11 @@ the same resource names and state keys, so **apply the UAE stacks from this repo
 
 | Stack | Creates |
 | --- | --- |
-| `bootstrap` | S3 state bucket (versioned, encrypted, TLS-only, S3-native locking) and the `nextgen-terraform` IAM role, once per account |
+| `bootstrap` | S3 state bucket (versioned, encrypted, TLS-only, S3-native locking) and the `nextgen-terraform` IAM role, once per account; the `jenkins-agent` role in the nonprod account |
 | `live/global/me-central-1/ecr` | 25 ECR repositories in the nonprod account, one per application module; the live account may pull from them |
 | `live/<env>/me-central-1/01-network` | VPC, 3 public / 3 private / 3 database subnets, NAT, flow logs, VPC endpoints |
 | `live/<env>/me-central-1/02-eks` | EKS cluster (private API, KMS-encrypted secrets), Linux managed node group, core add-ons, access entries, Jenkins deployer role |
+| `live/nonprod/me-central-1/02a-access` | Access host for kubectl through an SSM tunnel, and the Jenkins agent that runs the Terraform jobs. Nonprod only so far |
 | `live/<env>/me-central-1/03-platform` | AWS Load Balancer Controller, Cluster Autoscaler, External Secrets Operator, metrics-server, the application namespaces, the `aws-secrets-manager` ClusterSecretStore, ACM certificate |
 | `live/<env>/me-central-1/04-data` | RDS, and EFS with one access point per namespace for fileservice |
 | `live/<env>/me-central-1/05-observability` | Prometheus, Alertmanager and Grafana; the EKS incident assistant: SNS topic, Lambda in the VPC, read-only EKS access, Bedrock and SES email |
@@ -76,7 +77,7 @@ Every resource also carries these tags: `Company=NextGen`, `Environment`, `Proje
 bootstrap/                      state bucket and Terraform role (local state, once per account)
 modules/                        reusable building blocks, no provider config
   vpc/  eks/  irsa-role/  ecr/  rds/  efs/  acm/  platform-addons/
-  monitoring/  incident-assistant/ (incl. lambda/ code and build.sh)
+  private-host/  monitoring/  incident-assistant/ (incl. lambda/ code and build.sh)
 live/
   global/me-central-1/ecr/      shared ECR
   nonprod/me-central-1/         dev, QA, UAT        (nonprod account)
@@ -84,9 +85,11 @@ live/
   prod/me-central-1/            end users           (live account)
     backend.hcl                 state bucket settings, one per environment
     01-network/  02-eks/  03-platform/  04-data/  05-observability/
+    02a-access/                 access host and Jenkins agent (nonprod only)
 Jenkinsfile                     fmt, validate, tflint, plan, approval, apply
 Makefile                        same steps for a laptop
 scripts/preflight.sh            lists what is missing before an environment can be applied
+scripts/kube-tunnel.sh          kubectl from a laptop to the private cluster
 ```
 
 Inside every stack and module folder, each kind of block has its own file:
@@ -111,12 +114,13 @@ account, EKS version, instance types and quotas. It changes nothing.
 
 1. **AWS account IDs** in `live/*/me-central-1/backend.hcl` and in `state_bucket` in each tfvars. Placeholders: `123456789012` = nonprod account, `999999999999` = live account (also in `pull_account_ids` of the ECR stack).
    The same account ID is in the `nextgen-terraform` role ARN: `assume_role` in `backend.hcl` and `terraform_role_arn` in each tfvars.
-   In `bootstrap/terraform.tfvars` and `bootstrap/live.tfvars`, set `terraform_runner_arns` to the Jenkins agent role and the DevOps SSO role.
+   In `bootstrap/terraform.tfvars` and `bootstrap/live.tfvars`, set `terraform_runner_arns` to the DevOps SSO role. The live account also lists the nonprod `jenkins-agent` role, which bootstrap creates.
 2. **VPC CIDRs** `10.20.0.0/16`, `10.30.0.0/16` and `10.40.0.0/16` in `01-network`: confirm they do not overlap other VPCs, the VPN or on-premises ranges.
 3. **Access** in `02-eks`:
    - `platform_admin_role_arns`: at least one role. Terraform refuses to plan without it, because the cluster creator gets no automatic admin.
-   - `jenkins_agent_role_arns`: the IAM role of the Jenkins agents.
-   - `api_allowed_cidrs`: the VPN and Jenkins CIDRs that reach the private API endpoint.
+   - `jenkins_agent_role_arns`: output `jenkins_agent_role_arn` of `bootstrap`.
+   - `api_allowed_cidrs`: other networks that reach the private API endpoint, such as an office VPN. `02a-access` adds its own two machines.
+   - `jenkins_url` in `02a-access`: a Jenkins controller that already runs and answers on HTTPS port 443.
 4. **EKS version** `1.36` (standard support ends 2 Aug 2027): confirm with `aws eks describe-cluster-versions --region me-central-1`, and keep `cluster_autoscaler_image_tag` in `03-platform` on the same minor version.
 5. **Database engine** in `04-data`: PostgreSQL 17 is an assumption. Set the engine the application uses today.
 6. **Certificate** in `03-platform`: `*.tt.cloud`. Set `route53_zone_id` if the zone is in Route 53. If it isn't, add the validation records from the `certificate_validation_records` output to DNS.
@@ -129,7 +133,7 @@ No access keys are stored anywhere. Terraform always runs as one IAM role per ac
 
 | Identity | Where it comes from | What it does |
 |---|---|---|
-| Jenkins agent role | the agent's EC2 instance profile (or pod role) | only assumes `nextgen-terraform` |
+| `jenkins-agent` | `bootstrap/jenkins.tf`; the agent's EC2 instance profile | assumes `nextgen-terraform` and the deployer roles, and reads its own Jenkins secret. Terraform can use this role but not change it |
 | DevOps SSO role | `aws sso login` on a laptop | runs `bootstrap`, and may assume `nextgen-terraform` |
 | `nextgen-terraform` | `bootstrap/iam.tf` | creates everything under `live/`: PowerUserAccess plus IAM limited to `nextgen-*` roles and policies and the EKS OIDC provider; cluster admin in EKS |
 
@@ -170,21 +174,61 @@ then `live/preprod/...`, then `live/prod/...`:
 
 1. `live/nonprod/me-central-1/01-network`
 2. `live/nonprod/me-central-1/02-eks`
-3. `live/nonprod/me-central-1/03-platform` (run from a machine that can reach the private API endpoint, for example the VPN or Jenkins)
-4. `live/nonprod/me-central-1/04-data`
-5. `live/nonprod/me-central-1/05-observability` (build the Lambda first: see [Monitoring and the incident assistant](#monitoring-and-the-incident-assistant-05-observability))
+3. `live/nonprod/me-central-1/02a-access` (nonprod only, always from a laptop: see [Access to the private cluster](#access-to-the-private-cluster-02a-access))
+4. `live/nonprod/me-central-1/03-platform` (on the Jenkins agent: it needs the private API)
+5. `live/nonprod/me-central-1/04-data`
+6. `live/nonprod/me-central-1/05-observability` (on the Jenkins agent; build the Lambda first: see [Monitoring and the incident assistant](#monitoring-and-the-incident-assistant-05-observability))
 
-After `02-eks`, connect kubectl with:
+Steps 1 to 3 run from a laptop, because the agent does not exist until step 3.
+
+## Access to the private cluster (02a-access)
+
+The Kubernetes API has no public address. Two machines in the private subnets can reach it. Neither
+has a public IP, an SSH key or an open inbound port.
+
+```
+you      -> SSM Session Manager -> access host -> private Kubernetes API
+Jenkins controller <- HTTPS <- Jenkins agent   -> private Kubernetes API, and AWS as nextgen-terraform
+```
+
+**kubectl from a laptop.** Needs the AWS CLI, the Session Manager plugin and kubectl, signed in
+with a role listed in `platform_admin_role_arns` or `developer_role_arns`:
 
 ```bash
-aws eks update-kubeconfig --name nextgen-nonprod-mec1-eks --region me-central-1
+make tunnel ENV=nonprod
 ```
+
+Leave it running and follow the two commands it prints. The tunnel only carries traffic: what you
+may do in the cluster depends on your own role, not on the access host.
+
+**Connecting the Jenkins agent**, once, after applying the stack:
+
+1. In Jenkins, create a permanent agent named `nonprod-mec1-terraform` with the label `terraform`,
+   the remote root directory `/var/lib/jenkins` and the launch method "by connecting it to the controller".
+2. Store the secret Jenkins shows, in bash, with the command from
+   `terraform output -raw jenkins_agent_secret_command`. The agent retries every 30 seconds and
+   connects by itself.
+
+No Jenkins controller yet? Open a shell on the agent, clone this repo and use the same `make`
+commands there:
+
+```bash
+aws ssm start-session --region me-central-1 --target <jenkins_agent_id output>
+```
+
+Good to know:
+
+- Any job on this agent can become `nextgen-terraform`. Keep the `terraform` label for this repo's
+  pipeline and limit who can edit its jobs. Give application pipelines their own agent and role.
+- `02a-access` is not in the Jenkinsfile: a job there could replace the machine it runs on.
+- Changing a tool version or `jenkins_url` replaces the agent. It reconnects by itself.
 
 ### Before pre-prod and prod
 
-- The Jenkins agents run in the nonprod account. Their role needs `sts:AssumeRole` on the live
-  account's `nextgen-terraform` role, and a network path (Transit Gateway, VPC peering or VPN)
+- The Jenkins agent runs in the nonprod account. Its role may already assume the live account's
+  `nextgen-terraform` role (`jenkins_target_account_ids`), but it still needs a network path (Transit Gateway, VPC peering or VPN)
   to the private API of both live clusters, listed in `api_allowed_cidrs`.
+- Set `jenkins_agent_role_arns` in both `02-eks` stacks, and add an access host (`modules/private-host`).
 - Add a permissions boundary to the Terraform role (see `bootstrap/data.tf`).
 - Test every change in nonprod, then pre-prod, before prod. All three use the modules on the
   same branch, so a module change shows up in the next plan of each environment.
@@ -226,7 +270,7 @@ Grafana admin password: `terraform output -raw grafana_admin_password_command` p
 ## Design decisions
 
 - **Linux nodes only.** All 25 modules are .NET 8, Java, Python or a front end, and all run in Linux containers.
-- **Private API endpoint.** The Kubernetes API is reachable only from inside the VPC and the CIDRs in `api_allowed_cidrs`.
+- **Private API endpoint.** The Kubernetes API is reachable only from inside the VPC: people go through the access host, pipelines through the Jenkins agent, and other networks only if listed in `api_allowed_cidrs`.
 - **No static AWS keys.** Terraform runs as the `nextgen-terraform` role, assumed by the Jenkins agent role. Pods use IRSA roles. The application pipeline assumes a separate deployer role that deploys only into each cluster's application namespaces; only the nonprod one can push images.
 - **Prefix delegation.** The VPC CNI hands out IP prefixes, so 110 pods fit per node; private subnets are /19 to leave room.
 - **Cluster Autoscaler owns node count.** Terraform ignores `desired_size` after the first apply.

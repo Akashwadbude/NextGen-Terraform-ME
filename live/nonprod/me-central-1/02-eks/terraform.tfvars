@@ -17,7 +17,8 @@ terraform_role_arn = "arn:aws:iam::123456789012:role/nextgen-terraform"
 #   aws eks describe-cluster-versions --region me-central-1
 kubernetes_version = "1.36"
 
-# API endpoint stays private. Add the VPN and Jenkins agent CIDRs here.
+# API endpoint stays private. 02a-access opens it to the access host and the Jenkins agent.
+# List only other networks here, such as an office VPN.
 endpoint_public_access = false
 api_allowed_cidrs      = [] # e.g. ["10.0.0.0/16"]
 
@@ -39,7 +40,7 @@ node_groups = {
 #   "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_DevOpsAdmin_xxxx"
 platform_admin_role_arns = []
 developer_role_arns      = []
-jenkins_agent_role_arns  = []
+jenkins_agent_role_arns  = ["arn:aws:iam::123456789012:role/jenkins-agent"] # output jenkins_agent_role_arn of /bootstrap
 
 app_namespaces = [
   "dev",

@@ -34,7 +34,7 @@ data "aws_iam_policy_document" "terraform_assume" {
     actions = ["sts:AssumeRole", "sts:TagSession"]
     principals {
       type        = "AWS"
-      identifiers = var.terraform_runner_arns
+      identifiers = concat(var.terraform_runner_arns, aws_iam_role.jenkins_agent[*].arn)
     }
   }
 }
@@ -66,6 +66,29 @@ data "aws_iam_policy_document" "terraform_iam" {
     ]
   }
 
+  # The access host in 02a-access needs its own instance profile.
+  statement {
+    sid = "ManageNextgenInstanceProfiles"
+    actions = [
+      "iam:CreateInstanceProfile", "iam:DeleteInstanceProfile",
+      "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile",
+      "iam:TagInstanceProfile", "iam:UntagInstanceProfile",
+    ]
+    resources = ["arn:aws:iam::${local.account_id}:instance-profile/${var.company}-*"]
+  }
+
+  # Use the Jenkins agent's role on an EC2 machine, but not change the role.
+  statement {
+    sid       = "PassJenkinsAgentRole"
+    actions   = ["iam:PassRole"]
+    resources = ["arn:aws:iam::${local.account_id}:role/jenkins-agent"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ec2.amazonaws.com"]
+    }
+  }
+
   statement {
     sid = "ManageEksOidcProvider"
     actions = [
@@ -82,5 +105,37 @@ data "aws_iam_policy_document" "terraform_iam" {
     sid       = "ServiceLinkedRoles"
     actions   = ["iam:CreateServiceLinkedRole"]
     resources = ["*"]
+  }
+}
+
+# Jenkins agent trust policy: only EC2 may hand out the role (through the instance profile).
+data "aws_iam_policy_document" "jenkins_agent_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ec2.amazonaws.com"]
+    }
+  }
+}
+
+# What the agent itself may do: become the Terraform role or a deployer role, and read its own
+# Jenkins sign-in secret. Everything else happens through those roles.
+data "aws_iam_policy_document" "jenkins_agent" {
+  statement {
+    sid     = "AssumeNextgenRoles"
+    actions = ["sts:AssumeRole"]
+    resources = flatten([
+      for id in concat([local.account_id], var.jenkins_target_account_ids) : [
+        "arn:aws:iam::${id}:role/${local.terraform_role_name}",
+        "arn:aws:iam::${id}:role/${var.company}-*-role-jenkins-deployer",
+      ]
+    ])
+  }
+
+  statement {
+    sid       = "ReadOwnJenkinsSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = ["arn:aws:secretsmanager:*:${local.account_id}:secret:${var.company}/jenkins/*"]
   }
 }

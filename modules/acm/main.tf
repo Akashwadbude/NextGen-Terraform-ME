@@ -10,7 +10,7 @@ resource "aws_acm_certificate" "this" {
   validation_method         = "DNS"
   key_algorithm             = "RSA_2048"
 
-  tags = merge(var.tags, { Name = var.domain_name })
+  tags = merge(var.tags, { Name = replace(var.domain_name, "*", "wildcard") }) # AWS rejects * in tag values
 
   lifecycle {
     create_before_destroy = true # new cert is issued before the old one is removed

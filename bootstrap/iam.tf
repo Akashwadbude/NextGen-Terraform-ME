@@ -15,15 +15,16 @@
 # create_terraform_role = false in terraform.tfvars.
 # =============================================================================
 
-# Who may assume the role: the Jenkins agent role(s) and the admins' SSO role.
+# Who may assume the role. The jenkins-agent role from jenkins.tf is added automatically in the
+# nonprod account; list the admins' SSO role here, because the first applies run from a laptop.
 # Value: terraform.tfvars.
 variable "terraform_runner_arns" {
-  description = "IAM principals allowed to assume the Terraform role, e.g. the Jenkins agent role and the DevOps SSO role."
+  description = "IAM principals allowed to assume the Terraform role: the DevOps SSO role, and in the live account also the nonprod jenkins-agent role."
   type        = list(string)
 
   validation {
     condition     = length(var.terraform_runner_arns) > 0
-    error_message = "Add at least one principal (e.g. the Jenkins agent role), or nobody can run Terraform."
+    error_message = "Add at least one principal (e.g. the DevOps SSO role), or nobody can run Terraform."
   }
 }
 
@@ -34,14 +35,15 @@ variable "create_terraform_role" {
   default     = true
 }
 
-# The role itself. 2-hour sessions: creating EKS and RDS can take 20+ minutes each.
+# The role itself. Everyone reaches it from another role (role chaining), and AWS limits such
+# sessions to 1 hour. Longer applies still work: the AWS provider renews its session itself.
 resource "aws_iam_role" "terraform" {
   count = var.create_terraform_role ? 1 : 0
 
   name                 = local.terraform_role_name
   description          = "Assumed by Jenkins and admins to run Terraform for NextGen infrastructure."
   assume_role_policy   = data.aws_iam_policy_document.terraform_assume.json
-  max_session_duration = 7200
+  max_session_duration = 3600
 }
 
 # Everything except IAM, Organizations and account settings: VPC, EKS, ECR, RDS,

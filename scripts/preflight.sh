@@ -10,7 +10,7 @@
 # (aws sso login) and is skipped without them. Exit code 1 if anything says FAIL.
 # =============================================================================
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 
 ENV="${1:-nonprod}"
 REGION=me-central-1
@@ -51,13 +51,27 @@ if [ "$(val "$EKS" jenkins_agent_role_arns)" = "[]" ]; then
   warn "jenkins_agent_role_arns is empty: no Jenkins deployer role will be created"
 fi
 if [ "$(val "$EKS" endpoint_public_access)" = false ] && [ "$(val "$EKS" api_allowed_cidrs)" = "[]" ]; then
-  warn "API is private and api_allowed_cidrs is empty: run 03-platform and 05-observability from inside the VPC"
+  if [ -d "$DIR/02a-access" ]; then
+    warn "API is private: run 03-platform and 05-observability on the Jenkins agent (02a-access)"
+  else
+    warn "API is private and nothing here reaches it: add a 02a-access stack or api_allowed_cidrs"
+  fi
 fi
 if [ "$(val "$DIR/03-platform/terraform.tfvars" route53_zone_id)" = null ]; then
   warn "route53_zone_id is null: add the certificate validation records to DNS by hand"
 fi
 [ -d modules/incident-assistant/lambda/build ] ||
   warn "Lambda package not built: run modules/incident-assistant/lambda/build.sh before 05-observability"
+
+ACCESS="$DIR/02a-access/terraform.tfvars"
+if [ -f "$ACCESS" ]; then
+  warn "check that the Jenkins controller is at $(val "$ACCESS" jenkins_url)"
+  kubectl_version=$(val "$ACCESS" kubectl)
+  case "$kubectl_version" in
+    "$(val "$EKS" kubernetes_version)".*) ok "kubectl $kubectl_version on the agent matches EKS" ;;
+    *) fail "kubectl $kubectl_version on the agent does not match the EKS version" ;;
+  esac
+fi
 
 version=$(val "$EKS" kubernetes_version)
 tag=$(val "$DIR/03-platform/terraform.tfvars" cluster_autoscaler_image_tag)
@@ -84,7 +98,7 @@ else
   esac
 
   type=$(sed -nE 's/.*instance_types *= *\["([^"]+)".*/\1/p' "$EKS" | head -1)
-  for az in $(grep -E '^azs' "$DIR/01-network/terraform.tfvars" | grep -oE "$REGION[a-z]"); do
+  for az in $(grep -E '^azs' "$DIR/01-network/terraform.tfvars" | grep -oE "${REGION}[a-z]"); do
     n=$(aws ec2 describe-instance-type-offerings --location-type availability-zone \
       --filters "Name=instance-type,Values=$type" "Name=location,Values=$az" \
       --query 'length(InstanceTypeOfferings)' --output text 2>/dev/null)

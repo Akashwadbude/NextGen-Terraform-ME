@@ -6,6 +6,7 @@
 locals {
   # Naming prefix "nextgen-global-mec1". Shared file, so it exists here too, but the
   # ECR stack does not use it: repositories are named "nextgen/<module>" instead.
+  # tflint-ignore: terraform_unused_declarations
   name = "${var.company}-${var.environment}-${var.region_code}"
 
   # Tags for every resource. Used by:
