@@ -1,13 +1,18 @@
 # Usage:
+#   make preflight ENV=nonprod          lists what is still missing, changes nothing
 #   make init  STACK=live/nonprod/me-central-1/01-network
 #   make plan  STACK=live/nonprod/me-central-1/01-network
 #   make apply STACK=live/nonprod/me-central-1/01-network
 STACK ?=
+ENV   ?= nonprod
 
-.PHONY: check fmt init plan apply validate
+.PHONY: preflight check fmt init plan apply validate
 
 check:
 	@test -n "$(STACK)" || (echo "Set STACK=live/<env>/<region>/<stack>"; exit 1)
+
+preflight:
+	@scripts/preflight.sh $(ENV)
 
 fmt:
 	terraform fmt -recursive

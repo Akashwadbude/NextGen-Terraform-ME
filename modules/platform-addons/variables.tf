@@ -44,7 +44,7 @@ variable "chart_versions" {
 }
 
 variable "cluster_autoscaler_image_tag" {
-  description = "Cluster Autoscaler image; its minor version must match the cluster's Kubernetes version, e.g. v1.35.0 for EKS 1.35."
+  description = "Cluster Autoscaler image; its minor version must match the cluster's Kubernetes version, e.g. v1.36.2 for EKS 1.36."
   type        = string
 }
 
@@ -52,4 +52,14 @@ variable "tags" {
   description = "Extra tags."
   type        = map(string)
   default     = {}
+}
+
+variable "environment" {
+  description = "Environment tier, put as a label on the application namespaces."
+  type        = string
+}
+
+variable "app_namespaces" {
+  description = "Application namespaces to create; only these may use the ClusterSecretStore."
+  type        = list(string)
 }

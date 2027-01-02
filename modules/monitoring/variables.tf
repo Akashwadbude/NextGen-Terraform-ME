@@ -34,8 +34,16 @@ variable "app_namespaces" {
   type        = list(string)
 }
 
+# A separate switch, not "incident_topic_arn != null": the ARN is unknown until the topic is
+# created, and Terraform must know at plan time how many resources to create.
+variable "enable_incident_routing" {
+  description = "Send pod alerts to the incident assistant. Needs incident_topic_arn."
+  type        = bool
+  default     = false
+}
+
 variable "incident_topic_arn" {
-  description = "SNS topic that receives pod alerts for the incident assistant. null = no AI routing."
+  description = "SNS topic that receives pod alerts for the incident assistant."
   type        = string
   default     = null
 }

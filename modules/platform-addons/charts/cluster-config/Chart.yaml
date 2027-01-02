@@ -1,0 +1,6 @@
+# Local chart (not published): cluster objects every application needs before it is deployed.
+apiVersion: v2
+name: cluster-config
+description: Application namespaces and the ClusterSecretStore for AWS Secrets Manager
+type: application
+version: 0.1.0

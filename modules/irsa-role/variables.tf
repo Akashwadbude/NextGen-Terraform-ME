@@ -40,3 +40,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "attach_policy" {
+  description = "Set true when policy_json contains values unknown until apply (e.g. the ARN of a new SNS topic): Terraform must know at plan time whether the policy exists. null = attach when policy_json is set."
+  type        = bool
+  default     = null
+}

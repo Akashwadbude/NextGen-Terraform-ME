@@ -9,7 +9,7 @@ variable "name" {
 }
 
 variable "kubernetes_version" {
-  description = "EKS Kubernetes version, e.g. 1.35."
+  description = "EKS Kubernetes version, e.g. 1.36."
   type        = string
 }
 

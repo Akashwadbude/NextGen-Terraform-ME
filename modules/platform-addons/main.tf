@@ -5,6 +5,7 @@
 #            - Cluster Autoscaler           -> adds/removes nodes as load changes
 #            - External Secrets Operator    -> copies Secrets Manager secrets into Kubernetes
 #            - metrics-server               -> CPU/memory metrics for pod autoscaling (HPA)
+#            - cluster-config (local chart) -> app namespaces and the ClusterSecretStore
 #          Each service that calls AWS gets its own least-privilege IRSA role.
 # =============================================================================
 
@@ -163,4 +164,28 @@ resource "helm_release" "metrics_server" {
   values = [yamlencode({
     replicas = 2 # two metrics-server pods for availability
   })]
+
+  # The ALB controller's webhook rejects every new Service until the controller is running,
+  # so nothing that creates a Service may be installed at the same time as it.
+  depends_on = [helm_release.aws_load_balancer_controller]
+}
+
+# ================================================================ cluster-config
+# Application namespaces and the ClusterSecretStore (charts/cluster-config in this module).
+# The namespaces are created here because Jenkins may only work INSIDE them, not create them.
+resource "helm_release" "cluster_config" {
+  name      = "cluster-config"
+  namespace = "kube-system"
+  chart     = "${path.module}/charts/cluster-config"
+  wait      = true
+  timeout   = 300
+
+  values = [yamlencode({
+    environment = var.environment
+    region      = local.region
+    namespaces  = var.app_namespaces
+  })]
+
+  # ClusterSecretStore is a resource type that the External Secrets chart installs.
+  depends_on = [helm_release.external_secrets]
 }

@@ -33,14 +33,15 @@ module "incident_assistant" {
 module "monitoring" {
   source = "../../../../modules/monitoring"
 
-  name               = local.name
-  cluster_name       = local.eks.cluster_name
-  oidc_provider_arn  = local.eks.oidc_provider_arn
-  oidc_issuer_url    = local.eks.oidc_issuer_url
-  chart_version      = var.kube_prometheus_stack_version
-  app_namespaces     = local.eks.app_namespaces
-  incident_topic_arn = module.incident_assistant.topic_arn
-  grafana_hostname   = var.grafana_hostname
-  certificate_arn    = local.platform.certificate_arn
-  tags               = local.tags
+  name                    = local.name
+  cluster_name            = local.eks.cluster_name
+  oidc_provider_arn       = local.eks.oidc_provider_arn
+  oidc_issuer_url         = local.eks.oidc_issuer_url
+  chart_version           = var.kube_prometheus_stack_version
+  app_namespaces          = local.eks.app_namespaces
+  incident_topic_arn      = module.incident_assistant.topic_arn
+  enable_incident_routing = true
+  grafana_hostname        = var.grafana_hostname
+  certificate_arn         = local.platform.certificate_arn
+  tags                    = local.tags
 }

@@ -30,6 +30,7 @@ module "irsa_alertmanager" {
   oidc_issuer_url   = var.oidc_issuer_url
   service_accounts  = ["${local.namespace}:${local.alertmanager_sa}"]
   policy_json       = data.aws_iam_policy_document.alertmanager[0].json
+  attach_policy     = true # the policy holds the SNS topic ARN, unknown on the first plan
   tags              = var.tags
 }
 

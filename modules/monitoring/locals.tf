@@ -6,7 +6,7 @@
 locals {
   namespace       = "monitoring"
   alertmanager_sa = "alertmanager"
-  use_incident    = var.incident_topic_arn != null
+  use_incident    = var.enable_incident_routing
 
   # Regex of the app namespaces, e.g. "dev|qa-uae|qa-ksa".
   namespace_regex = join("|", var.app_namespaces)

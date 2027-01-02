@@ -22,7 +22,7 @@ chart_versions = {
 }
 
 # Must match the cluster minor version (kubernetes_version in 02-eks).
-cluster_autoscaler_image_tag = "v1.35.0"
+cluster_autoscaler_image_tag = "v1.36.2"
 
 # Wildcard covers the BU hostnames under tt.cloud used by pre-prod.
 certificate_domain = "*.tt.cloud"

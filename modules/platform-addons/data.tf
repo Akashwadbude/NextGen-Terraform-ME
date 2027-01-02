@@ -45,8 +45,10 @@ data "aws_iam_policy_document" "cluster_autoscaler" {
   }
 }
 
-# External Secrets permissions: read only secrets under the environment's prefix
-# (e.g. nextgen/nonprod/*), nothing else in Secrets Manager.
+# External Secrets permissions: read only
+#   1. secrets under the environment's prefix (e.g. nextgen/nonprod/*)
+#   2. the master passwords RDS generates for this environment's databases. RDS names them
+#      rds!db-<id>, outside the prefix, and 04-data encrypts them with each database's KMS key.
 data "aws_iam_policy_document" "external_secrets" {
   statement {
     sid = "ReadNextGenSecrets"
@@ -57,6 +59,36 @@ data "aws_iam_policy_document" "external_secrets" {
       "secretsmanager:GetResourcePolicy",
     ]
     resources = ["arn:${local.partition}:secretsmanager:${local.region}:${local.account_id}:secret:${var.secrets_manager_prefix}*"]
+  }
+
+  statement {
+    sid = "ReadRdsMasterSecrets"
+    actions = [
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:DescribeSecret",
+    ]
+    resources = ["arn:${local.partition}:secretsmanager:${local.region}:${local.account_id}:secret:rds!db-*"]
+    condition {
+      test     = "StringLike"
+      variable = "aws:ResourceTag/aws:rds:primaryDBInstanceArn" # tag RDS puts on the secret
+      values   = ["arn:${local.partition}:rds:${local.region}:${local.account_id}:db:${var.name}-rds-*"]
+    }
+  }
+
+  statement {
+    sid       = "DecryptRdsMasterSecrets"
+    actions   = ["kms:Decrypt"]
+    resources = ["arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"]
+    condition {
+      test     = "ForAnyValue:StringLike"
+      variable = "kms:ResourceAliases"
+      values   = ["alias/${var.name}-rds-*"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["secretsmanager.${local.region}.amazonaws.com"]
+    }
   }
 
   statement {

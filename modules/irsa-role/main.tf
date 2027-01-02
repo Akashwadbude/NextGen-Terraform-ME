@@ -14,7 +14,7 @@ resource "aws_iam_role" "this" {
 
 # Optional custom permissions written for this role.
 resource "aws_iam_role_policy" "inline" {
-  count  = var.policy_json == null ? 0 : 1
+  count  = local.attach_policy ? 1 : 0
   name   = "${var.name}-policy"
   role   = aws_iam_role.this.id
   policy = var.policy_json

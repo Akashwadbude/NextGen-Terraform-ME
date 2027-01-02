@@ -33,12 +33,12 @@ the same resource names and state keys, so **apply the UAE stacks from this repo
 | `live/global/me-central-1/ecr` | 25 ECR repositories in the nonprod account, one per application module; the live account may pull from them |
 | `live/<env>/me-central-1/01-network` | VPC, 3 public / 3 private / 3 database subnets, NAT, flow logs, VPC endpoints |
 | `live/<env>/me-central-1/02-eks` | EKS cluster (private API, KMS-encrypted secrets), Linux managed node group, core add-ons, access entries, Jenkins deployer role |
-| `live/<env>/me-central-1/03-platform` | AWS Load Balancer Controller, Cluster Autoscaler, External Secrets Operator, metrics-server, ACM certificate |
+| `live/<env>/me-central-1/03-platform` | AWS Load Balancer Controller, Cluster Autoscaler, External Secrets Operator, metrics-server, the application namespaces, the `aws-secrets-manager` ClusterSecretStore, ACM certificate |
 | `live/<env>/me-central-1/04-data` | RDS, and EFS with one access point per namespace for fileservice |
 | `live/<env>/me-central-1/05-observability` | Prometheus, Alertmanager and Grafana; the EKS incident assistant: SNS topic, Lambda in the VPC, read-only EKS access, Bedrock and SES email |
 
-`<env>` is `nonprod`, `preprod` or `prod`. The application namespaces are created by the Helm
-step that comes next, not by Terraform.
+`<env>` is `nonprod`, `preprod` or `prod`. `03-platform` also creates the
+application namespaces, because the Jenkins deployer role may only work inside them.
 
 ## Naming convention
 
@@ -86,6 +86,7 @@ live/
     01-network/  02-eks/  03-platform/  04-data/  05-observability/
 Jenkinsfile                     fmt, validate, tflint, plan, approval, apply
 Makefile                        same steps for a laptop
+scripts/preflight.sh            lists what is missing before an environment can be applied
 ```
 
 Inside every stack and module folder, each kind of block has its own file:
@@ -105,6 +106,8 @@ Later stacks read earlier ones through `terraform_remote_state`.
 ## Before the first apply
 
 Fill in these values. Every one is marked in the `terraform.tfvars` files.
+`make preflight ENV=nonprod` lists what is still missing. Signed in to AWS, it also checks the
+account, EKS version, instance types and quotas. It changes nothing.
 
 1. **AWS account IDs** in `live/*/me-central-1/backend.hcl` and in `state_bucket` in each tfvars. Placeholders: `123456789012` = nonprod account, `999999999999` = live account (also in `pull_account_ids` of the ECR stack).
    The same account ID is in the `nextgen-terraform` role ARN: `assume_role` in `backend.hcl` and `terraform_role_arn` in each tfvars.
@@ -114,7 +117,7 @@ Fill in these values. Every one is marked in the `terraform.tfvars` files.
    - `platform_admin_role_arns`: at least one role. Terraform refuses to plan without it, because the cluster creator gets no automatic admin.
    - `jenkins_agent_role_arns`: the IAM role of the Jenkins agents.
    - `api_allowed_cidrs`: the VPN and Jenkins CIDRs that reach the private API endpoint.
-4. **EKS version** `1.35`: confirm with `aws eks describe-cluster-versions --region me-central-1`, and keep `cluster_autoscaler_image_tag` in `03-platform` on the same minor version.
+4. **EKS version** `1.36` (standard support ends 2 Aug 2027): confirm with `aws eks describe-cluster-versions --region me-central-1`, and keep `cluster_autoscaler_image_tag` in `03-platform` on the same minor version.
 5. **Database engine** in `04-data`: PostgreSQL 17 is an assumption. Set the engine the application uses today.
 6. **Certificate** in `03-platform`: `*.tt.cloud`. Set `route53_zone_id` if the zone is in Route 53. If it isn't, add the validation records from the `certificate_validation_records` output to DNS.
 7. **Instance types**: m6i.2xlarge nodes and db.t4g / db.m7g databases. Confirm they are offered in me-central-1 for your account.

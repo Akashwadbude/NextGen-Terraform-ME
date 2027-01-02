@@ -1,0 +1,5 @@
+# All values are passed by Terraform (modules/platform-addons/main.tf).
+environment: ""
+region: ""
+namespaces: []
+secretStoreName: aws-secrets-manager

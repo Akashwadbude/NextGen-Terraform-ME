@@ -13,9 +13,9 @@ state_bucket = "nextgen-tfstate-999999999999-mec1" # same as ../backend.hcl
 # Role Terraform assumes (output terraform_role_arn of /bootstrap).
 terraform_role_arn = "arn:aws:iam::999999999999:role/nextgen-terraform"
 
-# Confirm the newest version in standard support before the first apply:
+# 1.36 is in standard support until 2 Aug 2027. Check before the first apply:
 #   aws eks describe-cluster-versions --region me-central-1
-kubernetes_version = "1.35"
+kubernetes_version = "1.36"
 
 # API endpoint stays private. Add the VPN and Jenkins agent CIDRs here.
 endpoint_public_access = false

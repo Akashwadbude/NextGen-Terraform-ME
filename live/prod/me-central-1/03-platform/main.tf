@@ -5,7 +5,7 @@
 # =============================================================================
 
 # Install the cluster add-ons with modules/platform-addons. External Secrets may read
-# only secrets under nextgen/prod/.
+# only secrets under nextgen/prod/ and this environment's RDS master passwords.
 module "platform_addons" {
   source = "../../../../modules/platform-addons"
 
@@ -14,6 +14,8 @@ module "platform_addons" {
   vpc_id                       = local.network.vpc_id
   oidc_provider_arn            = local.eks.oidc_provider_arn
   oidc_issuer_url              = local.eks.oidc_issuer_url
+  environment                  = var.environment
+  app_namespaces               = local.eks.app_namespaces
   secrets_manager_prefix       = "${var.company}/${var.environment}/"
   chart_versions               = var.chart_versions
   cluster_autoscaler_image_tag = var.cluster_autoscaler_image_tag
